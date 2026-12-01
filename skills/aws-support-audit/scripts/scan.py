@@ -22,6 +22,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.request
 
 EOL_URL = "https://raw.githubusercontent.com/awslabs/aws-service-eol-data/main/data/eol.json"
@@ -63,15 +65,83 @@ class Aws:
         return json.loads(out) if out else {}
 
 
+class DemoAws(Aws):
+    """Compte AWS fictif (demo_account.json) : même interface, aucun appel réseau vers AWS."""
+
+    def __init__(self, path):
+        super().__init__()
+        with open(path, encoding="utf-8") as f:
+            self.d = json.load(f)
+
+    def call(self, service, operation, region=None, args=()):
+        if not operation.startswith(READ_ONLY_PREFIXES):
+            raise AwsError(f"Refusé : '{service} {operation}' n'est pas une opération en lecture.")
+        d, args = self.d, list(args)
+        arg = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
+        if (service, operation) == ("sts", "get-caller-identity"):
+            return d["identity"]
+        if (service, operation) == ("ec2", "describe-regions"):
+            return {"Regions": [{"RegionName": r} for r in d["regions"]]}
+        if service == "eks":
+            clusters = {c["name"]: c for c in d["eks"].get(region, [])}
+            if operation == "list-clusters":
+                return {"clusters": list(clusters)}
+            c = clusters[arg("--name") or arg("--cluster-name")]
+            if operation == "describe-cluster":
+                return {"cluster": {"name": c["name"], "version": c["version"], "tags": c.get("tags", {}),
+                                    "upgradePolicy": {"supportType": c["supportType"]}}}
+            if operation == "list-insights":
+                return {"insights": [{"name": i["name"], "kubernetesVersion": i["kubernetesVersion"],
+                                      "insightStatus": {"status": i["status"], "reason": i["reason"]}}
+                                     for i in c.get("insights", [])]}
+        rds = d["rds"].get(region, {})
+        if (service, operation) == ("rds", "describe-db-instances"):
+            return {"DBInstances": rds.get("instances", [])}
+        if (service, operation) == ("rds", "describe-db-clusters"):
+            return {"DBClusters": rds.get("clusters", [])}
+        if (service, operation) == ("elasticache", "describe-cache-clusters"):
+            return {"CacheClusters": d["elasticache"].get(region, [])}
+        doms = d["opensearch"].get(region, [])
+        if (service, operation) == ("opensearch", "list-domain-names"):
+            return {"DomainNames": [{"DomainName": x["DomainName"]} for x in doms]}
+        if (service, operation) == ("opensearch", "describe-domains"):
+            names = set(args[args.index("--domain-names") + 1:])
+            return {"DomainStatusList": [x for x in doms if x["DomainName"] in names]}
+        if (service, operation) == ("lambda", "list-functions"):
+            return {"Functions": d["lambda"].get(region, [])}
+        raise AwsError(f"démo : {service} {operation} non simulé")
+
+
 # --------------------------------------------------------------------------- jeux de données
 
-def load_json(name, url, data_dir):
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORK_DIR = os.path.join(tempfile.gettempdir(), "aws-support-audit")
+BUNDLED_DATA = os.path.normpath(os.path.join(HERE, "..", "..", "..", "tests", "data"))
+
+
+def load_json(name, url, data_dir, allow_bundled=False):
     if data_dir:
         with open(os.path.join(data_dir, name), encoding="utf-8") as f:
             return json.load(f)
-    req = urllib.request.Request(url, headers={"User-Agent": "aws-support-audit"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode("utf-8"))
+    cached = os.path.join(WORK_DIR, name)
+    if os.path.exists(cached) and time.time() - os.path.getmtime(cached) < 24 * 3600:
+        with open(cached, encoding="utf-8") as f:
+            return json.load(f)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "aws-support-audit"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        os.makedirs(WORK_DIR, exist_ok=True)
+        with open(cached, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return data
+    except Exception:  # noqa: BLE001
+        bundled = os.path.join(BUNDLED_DATA, name)
+        if allow_bundled and os.path.exists(bundled):
+            print(f"GitHub injoignable : copie locale de {name} utilisée.", file=sys.stderr)
+            with open(bundled, encoding="utf-8") as f:
+                return json.load(f)
+        raise
 
 
 def parse_date(s):
@@ -478,15 +548,111 @@ def assess_lambda(group, lc, today, horizon_days):
     return group
 
 
-# --------------------------------------------------------------------------- programme principal
+# --------------------------------------------------------------------------- affichage en direct
 
 def _days(r):
     d = r.get("jours_avant_fin_standard")
     return d if d is not None else 10 ** 6
 
 
-SERVICES = ("eks", "rds", "elasticache", "opensearch", "lambda")
+SERVICES = ("rds", "eks", "elasticache", "opensearch", "lambda")
+TITRES = {"rds": "RDS · Aurora · DocumentDB", "eks": "EKS (Kubernetes)", "elasticache": "ElastiCache",
+          "opensearch": "OpenSearch / Elasticsearch", "lambda": "Lambda"}
+LECTURES = {"rds": "rds describe-db-instances, describe-db-clusters",
+            "eks": "eks list-clusters, describe-cluster, list-insights",
+            "elasticache": "elasticache describe-cache-clusters",
+            "opensearch": "opensearch list-domain-names, describe-domains",
+            "lambda": "lambda list-functions"}
+NOMS = {("rds", "mysql"): "MySQL", ("rds", "postgresql"): "PostgreSQL", ("rds", "mariadb"): "MariaDB",
+        ("rds-aurora", "mysql"): "Aurora MySQL", ("rds-aurora", "postgresql"): "Aurora PostgreSQL",
+        ("docdb", None): "DocumentDB", ("eks", None): "Kubernetes", ("elasticache", "redis"): "Redis",
+        ("elasticache", "valkey"): "Valkey", ("elasticache", "memcached"): "Memcached",
+        ("opensearch", "opensearch"): "OpenSearch", ("opensearch", "elasticsearch"): "Elasticsearch"}
 
+
+def usd(x):
+    return f"{x:,.0f}".replace(",", " ") + " $"
+
+
+def fourchette(v):
+    return usd(v[0]) if round(v[0]) == round(v[1]) else f"{usd(v[0])[:-2]} à {usd(v[1])}"
+
+
+def ligne(r):
+    nom = NOMS.get((r["service_code"], r["engine"]), r.get("moteur") or r["service"])
+    ver = f"{nom} {r.get('version_majeure') or r.get('version')}"
+    tete = f"{r['id'][:26]:<26} {ver[:24]:<24} {r['region']:<14}"
+    etat = r.get("etat")
+    if etat == "support_etendu":
+        cout = r.get("surcout_mensuel_usd") or r.get("surcout_mensuel_a_venir_usd")
+        if cout:
+            txt = f"support étendu       +{fourchette(cout)}/mois"
+            if r.get("tarif_estime"):
+                txt += " (estimation basse)"
+        elif r.get("support_etendu_desactive"):
+            txt = "fin de support passée, mise à jour forcée par AWS imminente"
+        else:
+            txt = "support étendu       surcoût non chiffré (voir rapport)"
+        bloq = sum(i.get("statut") == "ERROR" for i in r.get("insights_mise_a_jour", []))
+        if bloq:
+            txt += f"  ⚠ {bloq} bloquant(s) avant la montée de version"
+        return 0, -(cout or [0, 0])[1], f"  ✖ {tete} {txt}"
+    if etat in ("fin_de_support", "fin_support_etendu_depassee"):
+        return 1, 0, f"  ✖ {tete} fin de support dépassée, mise à jour forcée par AWS"
+    if etat == "standard" and r.get("surcout_mensuel_a_venir_usd"):
+        return 2, _days(r), (f"  ⏳ {tete} bascule dans {r['jours_avant_fin_standard']} j "
+                             f"({r['fin_support_standard']})  +{fourchette(r['surcout_mensuel_a_venir_usd'])}/mois")
+    if etat == "standard" and r.get("support_etendu_desactive") and _days(r) <= 180:
+        return 2, _days(r), (f"  ⏳ {tete} mise à jour forcée par AWS dans {r['jours_avant_fin_standard']} j "
+                             f"(support étendu désactivé)")
+    if etat == "standard" and _days(r) <= 180:
+        return 2, _days(r), f"  ⏳ {tete} fin de support dans {r['jours_avant_fin_standard']} j, pas de support étendu"
+    if etat == "version_inconnue_du_jeu_de_donnees":
+        return 4, 0, f"  ? {tete} version inconnue des données AWS"
+    fin = r.get("fin_support_standard")
+    return 3, 0, f"  ✔ {tete} à jour" + (f" (support standard jusqu'au {fin})" if fin else "")
+
+
+def bloc(svc, report, regions, nb_lus):
+    print(f"\n━━ {TITRES[svc]} ━━  {len(regions)} région(s) · {nb_lus} élément(s) lu(s)")
+    print(f"   lecture seule : {LECTURES[svc]}")
+    errs = [e for e in report["erreurs"] if e["service"] == svc]
+    if svc == "lambda":
+        groupes = [g for g in report["lambda"]]
+        if not groupes:
+            print("  ✔ aucune fonction Lambda sur un runtime géré")
+        for g in groupes:
+            n = len(g["fonctions"])
+            if g.get("etat") == "deprecie":
+                print(f"  ✖ {g['runtime']:<14} {g['region']:<14} {n} fonction(s) sans correctifs de sécurité, "
+                      f"mises à jour bloquées le {g.get('blocage_mise_a_jour')}")
+            elif g.get("a_signaler"):
+                print(f"  ⏳ {g['runtime']:<14} {g['region']:<14} {n} fonction(s), fin de support le "
+                      f"{g.get('fin_support_standard')}")
+        ok = sum(len(g["fonctions"]) for g in groupes if not g.get("a_signaler"))
+        if ok:
+            print(f"  ✔ {ok} autre(s) fonction(s) sur un runtime à jour")
+    else:
+        rs = [r for r in report["ressources"] if r.get("scan") == svc]
+        if not rs and not errs:
+            print("  ✔ aucune ressource dans les régions scannées")
+        lignes = sorted(ligne(r) for r in rs)
+        ok = [l for l in lignes if l[0] == 3]
+        for l in [l for l in lignes if l[0] != 3] + ok[:3]:
+            print(l[2])
+        if len(ok) > 3:
+            print(f"  ✔ … et {len(ok) - 3} autre(s) ressource(s) à jour")
+        cur = [sum((r.get("surcout_mensuel_usd") or [0, 0])[i] for r in rs) for i in (0, 1)]
+        soon = [sum((r.get("surcout_mensuel_a_venir_usd") or [0, 0])[i] for r in rs) for i in (0, 1)]
+        if cur[1]:
+            print(f"  → {TITRES[svc]} : +{fourchette(cur)} par mois aujourd'hui")
+        if soon[1]:
+            print(f"  → et +{fourchette(soon)} par mois à venir")
+    for e in errs:
+        print(f"  ⚠ {e['region']} : lecture refusée ({e['erreur'][:90]})")
+
+
+# --------------------------------------------------------------------------- programme principal
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Audit en lecture seule du support étendu AWS.")
@@ -494,33 +660,57 @@ def main(argv=None):
     ap.add_argument("--regions", help="régions séparées par des virgules (défaut : toutes les régions actives)")
     ap.add_argument("--services", default=",".join(SERVICES), help=f"parmi {','.join(SERVICES)}")
     ap.add_argument("--horizon", type=int, default=180, help="jours à anticiper (défaut 180)")
-    ap.add_argument("--out", default="aws-support-scan.json", help="fichier JSON de sortie")
+    ap.add_argument("--out", help="fichier JSON de sortie (défaut : dossier temporaire du système)")
+    ap.add_argument("--merge", action="store_true",
+                    help="complète le JSON existant au lieu de le remplacer (scan service par service)")
     ap.add_argument("--data-dir", help="dossier contenant eol.json et pricing.json (mode hors ligne)")
     ap.add_argument("--no-insights", action="store_true", help="ne pas lire les insights EKS")
+    ap.add_argument("--demo", action="store_true",
+                    help="analyse un compte AWS fictif (aucun compte ni AWS CLI nécessaire)")
     ap.add_argument("--today", help=argparse.SUPPRESS)  # pour les tests
     ap.add_argument("--aws-bin", default=os.environ.get("AWS_SUPPORT_AUDIT_AWS_BIN", "aws"),
                     help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
 
-    if not shutil.which(a.aws_bin) and not os.path.exists(a.aws_bin):
-        sys.exit("AWS CLI introuvable. Installez AWS CLI v2 : https://aws.amazon.com/cli/")
+    if a.demo:
+        aws = DemoAws(os.path.join(HERE, "demo_account.json"))
+    else:
+        if not shutil.which(a.aws_bin) and not os.path.exists(a.aws_bin):
+            sys.exit("AWS CLI introuvable. Installez AWS CLI v2 : https://aws.amazon.com/cli/ "
+                     "(ou essayez d'abord avec --demo)")
+        aws = Aws(a.profile, a.aws_bin)
     today = dt.date.fromisoformat(a.today) if a.today else dt.datetime.now(dt.timezone.utc).date()
     services = [s.strip() for s in a.services.split(",") if s.strip()]
-    aws = Aws(a.profile, a.aws_bin)
 
     try:
         ident = aws.call("sts", "get-caller-identity")
     except AwsError as e:
         sys.exit(f"Impossible de s'authentifier auprès d'AWS : {e}")
+    account = ident.get("Account")
+    out = a.out or os.path.join(WORK_DIR, f"scan-{'demo' if a.demo else account}.json")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+
+    prev = None
+    if a.merge and os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            prev = json.load(f)
+        if prev.get("compte") != account or prev.get("date_reference") != today.isoformat():
+            prev = None
 
     try:
-        lc = Lifecycle(load_json("eol.json", EOL_URL, a.data_dir))
-        pr = Pricing(load_json("pricing.json", PRICING_URL, a.data_dir))
+        lc = Lifecycle(load_json("eol.json", EOL_URL, a.data_dir, allow_bundled=a.demo))
+        pr = Pricing(load_json("pricing.json", PRICING_URL, a.data_dir, allow_bundled=a.demo))
     except Exception as e:  # noqa: BLE001
         sys.exit(f"Impossible de charger les jeux de données awslabs : {e}")
 
     if a.regions:
         regions = [r.strip() for r in a.regions.split(",") if r.strip()]
+    elif prev:
+        regions = prev["regions_scannees"]
     else:
         regions = [r["RegionName"] for r in
                    aws.call("ec2", "describe-regions", "us-east-1").get("Regions", [])]
@@ -540,8 +730,6 @@ def main(argv=None):
             return svc, region, scan_lambda(aws, region)
         raise AwsError(f"service inconnu : {svc}")
 
-    print(f"Compte {ident.get('Account')} : scan de {len(regions)} région(s), services {', '.join(services)}…",
-          file=sys.stderr)
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         futs = {ex.submit(job, r, s): (r, s) for r in regions for s in services}
         for f in concurrent.futures.as_completed(futs):
@@ -554,6 +742,8 @@ def main(argv=None):
             if svc == "rds":
                 data, nc = data
                 not_covered += nc
+            for item in data:
+                item["scan"] = svc
             if svc == "lambda":
                 lambdas += data
             else:
@@ -563,6 +753,18 @@ def main(argv=None):
     for r in findings:
         r.pop("version_candidates", None)
     lambdas = [assess_lambda(g, lc, today, a.horizon) for g in lambdas]
+    lus = {s: sum(x["scan"] == s for x in findings) + sum(len(g["fonctions"]) for g in lambdas if g["scan"] == s)
+           for s in services}
+
+    if prev:  # on garde les services scannés lors des étapes précédentes
+        keep = lambda x: x.get("scan") not in services  # noqa: E731
+        findings = [x for x in prev["ressources"] if keep(x)] + findings
+        lambdas = [x for x in prev["lambda"] if keep(x)] + lambdas
+        not_covered = ([x for x in prev["non_couvert"] if "rds" not in services] + not_covered)
+        errors = [x for x in prev["erreurs"] if x.get("service") not in services] + errors
+        services_done = [x for x in prev["services_scannes"] if x not in services] + services
+    else:
+        services_done = services
 
     def total(key):
         lo = sum(r[key][0] for r in findings if r.get(key))
@@ -577,12 +779,13 @@ def main(argv=None):
                                  _days(r)))
 
     report = {
+        "mode_demo": a.demo,
         "genere_le": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "date_reference": today.isoformat(),
-        "compte": ident.get("Account"),
+        "compte": account,
         "identite": ident.get("Arn"),
         "regions_scannees": regions,
-        "services_scannes": services,
+        "services_scannes": services_done,
         "horizon_jours": a.horizon,
         "heures_par_mois": HOURS_PER_MONTH,
         "jeux_de_donnees": {
@@ -607,17 +810,21 @@ def main(argv=None):
         "non_couvert": not_covered,
         "erreurs": errors,
     }
-    with open(a.out, "w", encoding="utf-8") as f:
+    with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
 
-    s = report["synthese"]
-    print(f"\nRessources analysées : {s['ressources_analysees']} | en support étendu : "
-          f"{s['ressources_en_support_etendu']} | bientôt concernées : {s['ressources_bientot_concernees']}")
-    print(f"Surcoût actuel : {cur[0]:,.0f} à {cur[1]:,.0f} $ / mois | à venir (≤ {a.horizon} j) : "
-          f"{soon[0]:,.0f} à {soon[1]:,.0f} $ / mois")
-    if errors:
-        print(f"{len(errors)} appel(s) en erreur (droits manquants ou région désactivée), voir le JSON.")
-    print(f"Détail : {os.path.abspath(a.out)}")
+    # ---- sortie lisible, pensée pour être lue dans le chat
+    if not prev:
+        mode = "  (MODE DÉMO : compte fictif, tarifs et dates réels)" if a.demo else ""
+        print(f"Compte {account} · {len(regions)} région(s) · lecture seule{mode}")
+    for svc in services:
+        bloc(svc, report, regions, lus[svc])
+    rest = [s for s in SERVICES if s not in services_done]
+    print(f"\n💸 Compteur : {fourchette(cur)} par mois, soit {fourchette([cur[0] * 12, cur[1] * 12])} par an"
+          + (f"  ·  à venir : +{fourchette(soon)}/mois" if soon[1] else ""))
+    if rest:
+        print(f"   Services restant à scanner : {', '.join(rest)}")
+    print(f"Détail : {os.path.abspath(out)}")
 
 
 if __name__ == "__main__":

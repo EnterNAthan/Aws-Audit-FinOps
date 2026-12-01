@@ -1,0 +1,128 @@
+{
+  "_note": "Compte AWS FICTIF pour le mode démo. Aucune donnée réelle. Profil : SaaS B2B en série A, environ 30 personnes, facture AWS d'environ 50 000 $ par mois.",
+  "identity": {
+    "Account": "000000000000",
+    "Arn": "arn:aws:iam::000000000000:role/demo-readonly (compte de démonstration fictif)"
+  },
+  "regions": ["eu-west-3", "eu-west-1", "us-east-1"],
+  "eks": {
+    "eu-west-3": [
+      {"name": "prod-eu", "version": "1.32", "supportType": "EXTENDED", "tags": {"env": "prod", "team": "platform"},
+       "insights": [
+         {"name": "Deprecated APIs removed in Kubernetes v1.33", "kubernetesVersion": "1.33",
+          "status": "ERROR", "reason": "2 workloads still use flowcontrol.apiserver.k8s.io/v1beta3"},
+         {"name": "Kubelet version skew", "kubernetesVersion": "1.33",
+          "status": "WARNING", "reason": "Node group legacy-ng runs kubelet 1.30"},
+         {"name": "Amazon EKS add-on version compatibility", "kubernetesVersion": "1.33",
+          "status": "PASSING", "reason": "All add-ons compatible"}]},
+      {"name": "staging-eu", "version": "1.33", "supportType": "EXTENDED", "tags": {"env": "staging"},
+       "insights": [
+         {"name": "Kubelet version skew", "kubernetesVersion": "1.34",
+          "status": "PASSING", "reason": "Nodes within supported skew"}]},
+      {"name": "preview-envs", "version": "1.33", "supportType": "EXTENDED", "tags": {"env": "dev"}, "insights": []},
+      {"name": "ml-sandbox", "version": "1.34", "supportType": "EXTENDED", "tags": {"env": "dev", "owner": "data"}, "insights": []}
+    ],
+    "us-east-1": [
+      {"name": "edge-us", "version": "1.32", "supportType": "EXTENDED", "tags": {"env": "prod", "region-role": "us-customers"},
+       "insights": [
+         {"name": "Deprecated APIs removed in Kubernetes v1.33", "kubernetesVersion": "1.33",
+          "status": "PASSING", "reason": "No deprecated API usage detected"}]}
+    ]
+  },
+  "rds": {
+    "eu-west-3": {
+      "instances": [
+        {"DBInstanceIdentifier": "prod-core-mysql", "Engine": "mysql", "EngineVersion": "8.0.39",
+         "DBInstanceClass": "db.r6g.2xlarge", "MultiAZ": true,
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "core-api"}]},
+        {"DBInstanceIdentifier": "prod-core-mysql-replica", "Engine": "mysql", "EngineVersion": "8.0.39",
+         "DBInstanceClass": "db.r6g.2xlarge", "MultiAZ": false,
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "core-api"}]},
+        {"DBInstanceIdentifier": "staging-core-mysql", "Engine": "mysql", "EngineVersion": "8.0.39",
+         "DBInstanceClass": "db.r6g.large", "MultiAZ": false,
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "staging"}]},
+        {"DBInstanceIdentifier": "billing-aurora-1", "Engine": "aurora-postgresql", "EngineVersion": "13.16",
+         "DBInstanceClass": "db.r6g.xlarge", "DBClusterIdentifier": "billing-aurora",
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "billing"}]},
+        {"DBInstanceIdentifier": "billing-aurora-2", "Engine": "aurora-postgresql", "EngineVersion": "13.16",
+         "DBInstanceClass": "db.r6g.xlarge", "DBClusterIdentifier": "billing-aurora",
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "billing"}]},
+        {"DBInstanceIdentifier": "auth-pg16", "Engine": "postgres", "EngineVersion": "16.6",
+         "DBInstanceClass": "db.m6g.large", "MultiAZ": true,
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "auth"}]},
+        {"DBInstanceIdentifier": "events-docdb-1", "Engine": "docdb", "EngineVersion": "3.6.0",
+         "DBInstanceClass": "db.r5.large", "DBClusterIdentifier": "events-docdb",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "events"}]},
+        {"DBInstanceIdentifier": "events-docdb-2", "Engine": "docdb", "EngineVersion": "3.6.0",
+         "DBInstanceClass": "db.r5.large", "DBClusterIdentifier": "events-docdb",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "events"}]}
+      ],
+      "clusters": []
+    },
+    "eu-west-1": {
+      "instances": [
+        {"DBInstanceIdentifier": "analytics-pg13", "Engine": "postgres", "EngineVersion": "13.18",
+         "DBInstanceClass": "db.r6g.4xlarge", "MultiAZ": false,
+         "EngineLifecycleSupport": "open-source-rds-extended-support",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "analytics"}]},
+        {"DBInstanceIdentifier": "reporting-sls-1", "Engine": "aurora-mysql",
+         "EngineVersion": "5.7.mysql_aurora.2.12.4", "DBInstanceClass": "db.serverless",
+         "DBClusterIdentifier": "reporting-sls",
+         "TagList": [{"Key": "env", "Value": "prod"}, {"Key": "app", "Value": "reporting"}]}
+      ],
+      "clusters": [
+        {"DBClusterIdentifier": "reporting-sls",
+         "ServerlessV2ScalingConfiguration": {"MinCapacity": 2, "MaxCapacity": 16}}
+      ]
+    }
+  },
+  "elasticache": {
+    "eu-west-3": [
+      {"CacheClusterId": "sessions-001", "ReplicationGroupId": "sessions", "Engine": "redis",
+       "EngineVersion": "5.0.6", "CacheNodeType": "cache.r6g.xlarge", "NumCacheNodes": 1},
+      {"CacheClusterId": "sessions-002", "ReplicationGroupId": "sessions", "Engine": "redis",
+       "EngineVersion": "5.0.6", "CacheNodeType": "cache.r6g.xlarge", "NumCacheNodes": 1},
+      {"CacheClusterId": "sessions-003", "ReplicationGroupId": "sessions", "Engine": "redis",
+       "EngineVersion": "5.0.6", "CacheNodeType": "cache.r6g.xlarge", "NumCacheNodes": 1},
+      {"CacheClusterId": "queues-001", "ReplicationGroupId": "queues", "Engine": "redis",
+       "EngineVersion": "6.2.6", "CacheNodeType": "cache.r6g.large", "NumCacheNodes": 1},
+      {"CacheClusterId": "queues-002", "ReplicationGroupId": "queues", "Engine": "redis",
+       "EngineVersion": "6.2.6", "CacheNodeType": "cache.r6g.large", "NumCacheNodes": 1},
+      {"CacheClusterId": "ratelimit-001", "Engine": "valkey", "EngineVersion": "8.0",
+       "CacheNodeType": "cache.t4g.medium", "NumCacheNodes": 1}
+    ]
+  },
+  "opensearch": {
+    "eu-west-3": [
+      {"DomainName": "app-logs", "EngineVersion": "Elasticsearch_7.4",
+       "ClusterConfig": {"InstanceType": "r6g.xlarge.search", "InstanceCount": 3,
+                         "DedicatedMasterEnabled": true, "DedicatedMasterType": "m6g.large.search",
+                         "DedicatedMasterCount": 3}},
+      {"DomainName": "product-search", "EngineVersion": "OpenSearch_2.17",
+       "ClusterConfig": {"InstanceType": "r6g.large.search", "InstanceCount": 2}}
+    ]
+  },
+  "lambda": {
+    "eu-west-3": [
+      {"FunctionName": "invoice-pdf-generator", "Runtime": "python3.9"},
+      {"FunctionName": "nightly-export", "Runtime": "python3.9"},
+      {"FunctionName": "stripe-webhook", "Runtime": "python3.9"},
+      {"FunctionName": "s3-thumbnailer", "Runtime": "nodejs18.x"},
+      {"FunctionName": "slack-alerts", "Runtime": "nodejs18.x"},
+      {"FunctionName": "cognito-pre-signup", "Runtime": "nodejs20.x"},
+      {"FunctionName": "api-authorizer", "Runtime": "nodejs22.x"},
+      {"FunctionName": "email-sender", "Runtime": "nodejs22.x"},
+      {"FunctionName": "usage-aggregator", "Runtime": "python3.12"},
+      {"FunctionName": "image-resizer", "PackageType": "Image"}
+    ],
+    "us-east-1": [
+      {"FunctionName": "edge-geo-redirect", "Runtime": "nodejs18.x"},
+      {"FunctionName": "cloudfront-logs-parser", "Runtime": "python3.9"}
+    ]
+  }
+}

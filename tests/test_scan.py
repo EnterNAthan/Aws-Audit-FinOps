@@ -68,5 +68,33 @@ class FakeAccount(unittest.TestCase):
         self.assertFalse(rt["python3.12"]["a_signaler"])
 
 
+class Demo(unittest.TestCase):
+    def test_mode_demo(self):
+        out = os.path.join(tempfile.mkdtemp(), "demo.json")
+        subprocess.run([sys.executable, SCRIPT, "--demo", "--data-dir", os.path.join(HERE, "data"),
+                        "--today", "2026-12-01", "--out", out], check=True, capture_output=True)
+        r = json.load(open(out, encoding="utf-8"))
+        self.assertTrue(r["mode_demo"])
+        self.assertEqual(r["synthese"]["surcout_mensuel_actuel_usd"], [7048.15, 8019.05])
+        self.assertEqual(r["synthese"]["ressources_en_support_etendu"], 17)
+
+    def test_scan_par_etapes_donne_le_meme_total(self):
+        out = os.path.join(tempfile.mkdtemp(), "etapes.json")
+        base = [sys.executable, SCRIPT, "--demo", "--data-dir", os.path.join(HERE, "data"),
+                "--today", "2026-12-01", "--out", out]
+        for i, svc in enumerate(("rds", "eks", "elasticache", "opensearch", "lambda")):
+            cmd = base + ["--services", svc] + (["--merge"] if i else [])
+            res = subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8")
+            self.assertIn("Compteur", res.stdout)
+        r = json.load(open(out, encoding="utf-8"))
+        self.assertEqual(r["synthese"]["surcout_mensuel_actuel_usd"], [7048.15, 8019.05])
+        self.assertEqual(len(r["services_scannes"]), 5)
+
+    def test_demo_refuse_aussi_l_ecriture(self):
+        aws = scan.DemoAws(os.path.join(os.path.dirname(SCRIPT), "demo_account.json"))
+        with self.assertRaises(scan.AwsError):
+            aws.call("rds", "delete-db-instance", "eu-west-3")
+
+
 if __name__ == "__main__":
     unittest.main()

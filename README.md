@@ -1,10 +1,52 @@
 # aws-support-audit
 
-**Combien te coûte le support étendu AWS sans que tu le saches ?**
+**Branche Claude sur ton compte AWS. En 3 minutes, il te dit combien te coûte le support étendu, et quoi faire.**
 
-Quand une version sort du support standard (Kubernetes 1.34, MySQL 8.0, PostgreSQL 13, Redis 5, Elasticsearch 7.x…), AWS bascule souvent la ressource **automatiquement** en support étendu payant. Rien ne casse. La facture, elle, grimpe : un cluster EKS passe de 0,10 $ à 0,60 $ de l'heure, une base RDS paie un supplément par vCPU.
+Quand une version sort du support standard (Kubernetes 1.32, MySQL 8.0, PostgreSQL 13, Redis 5, Elasticsearch 7…), AWS bascule la ressource **automatiquement** en support étendu payant. Rien ne casse. La facture, elle, grimpe : un cluster EKS passe de 0,10 $ à 0,60 $ de l'heure, une base RDS paie un supplément par vCPU, standby Multi-AZ comprise.
 
-Ce skill pour Claude Code scanne ton compte en **lecture seule**, chiffre le surcoût et te rend un plan de mise à jour priorisé, en français.
+Ce skill pour Claude Code scanne ton compte en **lecture seule**, chiffre le surcoût avec les vrais tarifs AWS et te rend un plan de mise à jour priorisé, en français.
+
+## Ce que ça donne
+
+Sur le compte de démonstration (un SaaS fictif en série A, 3 régions) :
+
+> **7 048 à 8 019 $ par mois de support étendu, soit 85 000 à 96 000 $ par an**, sur 17 ressources.
+> Action n°1 : passer 3 bases MySQL 8.0 en 8.4, soit 2 240 $ économisés par mois.
+
+| Ressource | Version | Surcoût / mois |
+|---|---|---|
+| 3 bases MySQL (prod Multi-AZ, réplique, staging) | MySQL 8.0 | 2 240 $ |
+| 4 clusters EKS | 1.32 et 1.33 | 1 460 $ |
+| Base analytique | PostgreSQL 13 | 1 308 $ |
+| Cache de sessions (3 nœuds) | Redis OSS 5 | 839 $ |
+| Base de facturation | Aurora PostgreSQL 13 | 689 $ |
+
+[Lire le rapport complet de la démo](examples/rapport-demo.md)
+
+## Essayer en 1 minute, sans compte AWS
+
+```
+/plugin marketplace add EnterNAthan/Aws-Audit-FinOps
+/plugin install aws-support-audit@scaleapp
+```
+
+Puis demande à Claude :
+
+> Lance la démo de l'audit du support étendu AWS
+
+Le compte est fictif, mais les tarifs et les dates de fin de support sont les vrais. Aucun AWS CLI n'est nécessaire.
+
+## Lancer sur ton vrai compte
+
+Prérequis : AWS CLI v2 configuré et Python 3.8 ou plus (aucune bibliothèque à installer). Demande à Claude :
+
+> Audite le support étendu de mon compte AWS
+
+ou, pour cibler :
+
+> Audite le support étendu AWS avec le profil `prod-readonly`, régions eu-west-3 et eu-west-1
+
+Claude vérifie le compte, lance le scan, puis écrit `rapport-support-etendu-AAAA-MM-JJ.md` dans ton dossier.
 
 ## Ce qu'il analyse
 
@@ -19,29 +61,6 @@ Ce skill pour Claude Code scanne ton compte en **lecture seule**, chiffre le sur
 | Lambda | Runtimes dépréciés ou bientôt dépréciés, dates de blocage |
 
 Les dates de fin de support et les tarifs viennent des jeux de données publiés par awslabs : [aws-service-eol-data](https://github.com/awslabs/aws-service-eol-data) et [aws-service-extended-support-pricing](https://github.com/awslabs/aws-service-extended-support-pricing). Ils sont téléchargés à chaque scan, donc le skill reste à jour sans nouvelle version.
-
-## Installation
-
-Dans Claude Code :
-
-```
-/plugin marketplace add scale-app/aws-support-audit
-/plugin install aws-support-audit@scaleapp
-```
-
-Prérequis : AWS CLI v2 configuré et Python 3.8 ou plus (aucune bibliothèque à installer).
-
-## Utilisation
-
-Demande simplement à Claude :
-
-> Audite le support étendu de mon compte AWS
-
-ou, pour cibler :
-
-> Audite le support étendu AWS avec le profil `prod-readonly`, régions eu-west-3 et eu-west-1
-
-Claude vérifie le compte, lance le scan, puis écrit `rapport-support-etendu-AAAA-MM-JJ.md` dans ton dossier avec : le surcoût actuel et à venir, ce qu'il faut traiter en premier, le plan de mise à jour ressource par ressource, et ce que l'audit n'a pas pu voir.
 
 ## Sécurité
 
@@ -72,6 +91,7 @@ Claude vérifie le compte, lance le scan, puis écrit `rapport-support-etendu-AA
 
 ```bash
 python3 skills/aws-support-audit/scripts/scan.py --profile mon-profil --regions eu-west-3 --out scan.json
+python3 skills/aws-support-audit/scripts/scan.py --demo --out scan.json   # compte fictif
 ```
 
 Options : `--services eks,rds,elasticache,opensearch,lambda`, `--horizon 180` (jours à anticiper), `--data-dir` (jeux de données téléchargés à la main, si GitHub est bloqué), `--no-insights`.
