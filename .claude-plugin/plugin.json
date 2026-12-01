@@ -1,0 +1,9 @@
+{
+  "name": "aws-support-audit",
+  "version": "1.0.0",
+  "description": "Audit en lecture seule du support étendu AWS (EKS, RDS, Aurora, DocumentDB, ElastiCache, OpenSearch, Lambda) : surcoût mensuel et plan de mise à jour priorisé, en français.",
+  "author": { "name": "ScaleApp", "url": "https://scale-app.cloud" },
+  "homepage": "https://scale-app.cloud",
+  "license": "MIT",
+  "keywords": ["aws", "extended-support", "eks", "rds", "finops", "devops"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "scaleapp",
+  "owner": { "name": "ScaleApp", "url": "https://scale-app.cloud" },
+  "plugins": [
+    {
+      "name": "aws-support-audit",
+      "source": "./",
+      "description": "Audit en lecture seule du support étendu AWS : surcoût mensuel et plan de mise à jour priorisé, en français.",
+      "version": "1.0.0"
+    }
+  ]
+}
